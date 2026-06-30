@@ -54,8 +54,22 @@ export const crawlCompany = async (homepageUrl: string): Promise<string> => {
       if (phone && !summary.contactInfo.includes(phone)) summary.contactInfo.push(phone);
     });
 
-    // Aggressively scan all text for unlinked phone numbers (e.g. +91 9876543210, 1-800-123-4567)
     const rawText = $('body').text();
+    
+    // Aggressively scan all text for unlinked emails
+    const emailRegex = /([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+\.[a-zA-Z0-9_-]+)/gi;
+    const foundEmails = rawText.match(emailRegex);
+    if (foundEmails) {
+      foundEmails.forEach(email => {
+        const cleanEmail = email.toLowerCase();
+        // Ignore image extensions that accidentally match email regex (like image@2x.png)
+        if (!cleanEmail.endsWith('.png') && !cleanEmail.endsWith('.jpg') && !cleanEmail.endsWith('.jpeg') && !cleanEmail.endsWith('.gif') && !cleanEmail.endsWith('.webp')) {
+          if (!summary.contactInfo.includes(cleanEmail)) summary.contactInfo.push(cleanEmail);
+        }
+      });
+    }
+
+    // Aggressively scan all text for unlinked phone numbers
     const phoneRegex = /(?:\+?\d{1,3}[\s-]?)?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{4}/g;
     const foundPhones = rawText.match(phoneRegex);
     if (foundPhones) {

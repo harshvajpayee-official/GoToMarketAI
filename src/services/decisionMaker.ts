@@ -57,43 +57,46 @@ export const enrichDecisionMakers = async (
     }
   }
 
-  // 3. Scrape additional employees via LinkedIn Dorking
+  // 3. Scrape ONLY Founders/CEOs via LinkedIn Dorking
   try {
-    const employeeQuery = `site:linkedin.com/in/ "${companyName}"`;
+    const employeeQuery = `site:linkedin.com/in/ "${companyName}" ("Founder" OR "CEO" OR "Co-Founder")`;
     const response = await axios.get('https://serpapi.com/search.json', {
-      params: { q: employeeQuery, api_key: serpApiKey, num: 5 }
+      params: { q: employeeQuery, api_key: serpApiKey, num: 3 }
     });
 
     const organicResults = response.data.organic_results;
     if (organicResults) {
       for (const hit of organicResults) {
-        // Simple heuristic: title usually looks like "John Doe - Marketing Manager - Brand"
         if (hit.title && hit.link && hit.link.includes('linkedin.com/in/')) {
           const titleParts = hit.title.split(' - ');
           if (titleParts.length >= 2) {
             const name = titleParts[0].trim();
             const role = titleParts[1].trim();
             
-            // Check if we already have this person
-            const exists = enrichedContacts.some(c => c.contactName && c.contactName.includes(name));
-            if (!exists && !name.toLowerCase().includes('linkedin')) {
-              enrichedContacts.push({
-                contactName: name,
-                designation: role,
-                contactType: "Employee",
-                linkedInUrl: hit.link,
-                publicEmail: guessEmail(name, domain),
-                publicPhoneNumber: null,
-                sourceUrl: hit.link,
-                confidenceScore: 70
-              });
+            // Strictly check if the role is Founder/CEO level
+            const isLeader = role.toLowerCase().includes('founder') || role.toLowerCase().includes('ceo');
+            
+            if (isLeader) {
+              const exists = enrichedContacts.some(c => c.contactName && c.contactName.includes(name));
+              if (!exists && !name.toLowerCase().includes('linkedin')) {
+                enrichedContacts.push({
+                  contactName: name,
+                  designation: role,
+                  contactType: role.toLowerCase().includes('co-founder') ? 'Co-Founder' : 'Founder',
+                  linkedInUrl: hit.link,
+                  publicEmail: guessEmail(name, domain),
+                  publicPhoneNumber: null,
+                  sourceUrl: hit.link,
+                  confidenceScore: 80
+                });
+              }
             }
           }
         }
       }
     }
   } catch (err) {
-    console.error(`Failed to scrape additional employees for ${companyName}`, err);
+    console.error(`Failed to scrape leaders for ${companyName}`, err);
   }
 
   return enrichedContacts;

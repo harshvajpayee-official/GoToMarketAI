@@ -58,6 +58,13 @@ export async function POST(req: NextRequest) {
               sendEvent('progress', { percent: baseProgress + 1, message: `Detecting Tech Stack...` });
               const techStack = await detectTechStack(website);
               
+              // Filter out non-eCommerce platforms
+              const isEcom = techStack.includes('Shopify') || techStack.includes('WooCommerce');
+              if (!isEcom) {
+                sendEvent('log', { message: `Skipping ${companyName} - Not on Shopify/WooCommerce (Found: ${techStack.join(', ') || 'none'})` });
+                continue;
+              }
+
               sendEvent('log', { message: `AI analyzing ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 2, message: `AI Analysis running...` });
               const aiData = await analyzeCompany(companyName, website, text, techStack);

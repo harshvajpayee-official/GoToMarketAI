@@ -48,3 +48,42 @@ export const searchCompanyDomains = async (companyNames: string[]): Promise<Comp
 
   return results;
 };
+
+export const searchGoogleLocal = async (niche: string, country: string): Promise<CompanyDomain[]> => {
+  const serpApiKey = process.env.SERP_API_KEY;
+  if (!serpApiKey) {
+    throw new Error("No SERP_API_KEY found.");
+  }
+
+  const query = `${niche} company headquarters in ${country}`;
+  try {
+    const response = await axios.get('https://serpapi.com/search.json', {
+      params: {
+        engine: 'google_local',
+        q: query,
+        location: country,
+        api_key: serpApiKey,
+      }
+    });
+
+    const localResults = response.data.local_results || [];
+    const results: CompanyDomain[] = [];
+
+    for (const hit of localResults) {
+      if (hit.title && hit.links && hit.links.website) {
+        // Exclude generic aggregator sites that might sneak in
+        if (!hit.links.website.includes('justdial.com') && !hit.links.website.includes('indiamart.com')) {
+          results.push({
+            companyName: hit.title,
+            url: hit.links.website
+          });
+        }
+      }
+    }
+    
+    return results;
+  } catch (error: any) {
+    console.error("Error fetching Google Local data:", error.message);
+    return [];
+  }
+};

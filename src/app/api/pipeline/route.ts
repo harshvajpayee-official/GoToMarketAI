@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { generateCompanyNames } from '@/services/queryGenerator';
-import { searchCompanyDomains } from '@/services/serpApiService';
+import { searchCompanyDomains, searchGoogleLocal } from '@/services/serpApiService';
 import { crawlCompany } from '@/services/crawler';
 import { detectTechStack } from '@/services/techDetector';
 import { analyzeCompany } from '@/services/gemini.service';
@@ -25,19 +25,16 @@ export async function POST(req: NextRequest) {
         };
 
         try {
-          // PHASE 1: Discovery (Precision Mode)
-          sendEvent('log', { message: `Generating exact company names for ${niche} in ${country}...` });
-          sendEvent('progress', { percent: 5, message: 'Generating Target List...' });
-          const companyNames = await generateCompanyNames(niche, country);
+          // PHASE 1: Discovery (Google Maps Local Mode)
+          sendEvent('log', { message: `Searching Google Maps for ${niche} businesses in ${country}...` });
+          sendEvent('progress', { percent: 10, message: 'Discovering Local Businesses...' });
           
-          sendEvent('log', { message: `Resolving official domains for ${companyNames.length} companies...` });
-          sendEvent('progress', { percent: 15, message: 'Finding Official Websites...' });
+          let rawLeads = await searchGoogleLocal(niche, country);
           
           // Limit to 5 for testing
-          const companiesToProcess = companyNames.slice(0, 5);
-          const rawLeads = await searchCompanyDomains(companiesToProcess);
+          rawLeads = rawLeads.slice(0, 5);
           
-          sendEvent('log', { message: `Resolved ${rawLeads.length} official domains!` });
+          sendEvent('log', { message: `Discovered ${rawLeads.length} local businesses with websites!` });
           sendEvent('progress', { percent: 25, message: 'Websites Found...' });
           
           sendEvent('raw_leads_found', { count: rawLeads.length });

@@ -21,7 +21,11 @@ export async function POST(req: NextRequest) {
     const stream = new ReadableStream({
       async start(controller) {
         const sendEvent = (event: string, data: any) => {
-          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          try {
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          } catch (e) {
+            // Client likely disconnected, ignore enqueue errors
+          }
         };
 
         try {
@@ -108,7 +112,7 @@ export async function POST(req: NextRequest) {
           console.error("Pipeline error:", error);
           sendEvent('error', { message: error.message || 'Internal server error' });
         } finally {
-          controller.close();
+          try { controller.close(); } catch (e) {}
         }
       }
     });

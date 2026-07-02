@@ -68,7 +68,7 @@ Scraped Structured Summary:
 ${summaryJson}
 `;
 
-  const runWithModel = async (modelName: string) => {
+  const runWithModel = async (modelName: string, retries = 3): Promise<CompanyIntelligence> => {
     const model = genAI.getGenerativeModel({
       model: modelName,
       generationConfig: {
@@ -77,15 +77,30 @@ ${summaryJson}
       }
     });
 
-    const result = await model.generateContent(prompt);
-    const text = result.response.text();
-    
-    // Parse the raw JSON (defensively strip markdown if present)
-    const cleanText = text.replace(/^```json\n?/, '').replace(/\n?```$/, '').trim();
-    const parsedJson = JSON.parse(cleanText);
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      try {
+        const result = await model.generateContent(prompt);
+        const text = result.response.text();
+        
+        // Parse the raw JSON (defensively strip markdown if present)
+        const cleanText = text.replace(/^```json\n?/, '').replace(/\n?```$/, '').trim();
+        const parsedJson = JSON.parse(cleanText);
 
-    // Validate using Zod to ensure schema match
-    return CompanyIntelligenceSchema.parse(parsedJson);
+        // Validate using Zod to ensure schema match
+        return CompanyIntelligenceSchema.parse(parsedJson);
+      } catch (error: any) {
+        const isRateLimit = error.status === 429 || (error.message && error.message.includes('429')) || (error.message && error.message.includes('Quota'));
+        
+        if (isRateLimit && attempt < retries) {
+          const waitTime = attempt * 15000; // 15s, 30s
+          console.warn(`[${modelName}] Rate limit hit. Waiting ${waitTime/1000}s before retry ${attempt}/${retries}...`);
+          await new Promise(resolve => setTimeout(resolve, waitTime));
+        } else {
+          throw error;
+        }
+      }
+    }
+    throw new Error("Max retries exceeded");
   };
 
   try {

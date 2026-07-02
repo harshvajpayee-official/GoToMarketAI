@@ -55,7 +55,7 @@ export const searchGoogleLocal = async (niche: string, country: string): Promise
     throw new Error("No SERP_API_KEY found.");
   }
 
-  const query = `${niche} company headquarters in ${country}`;
+  const query = `Shopify OR WooCommerce ${niche} company headquarters in ${country}`;
   try {
     const response = await axios.get('https://serpapi.com/search.json', {
       params: {
@@ -82,3 +82,9 @@ export const searchGoogleLocal = async (niche: string, country: string): Promise
     }
     
 
+    return results;
+  } catch (error: any) {
+    console.error("Error fetching Google Local data:", error.message);
+    return [];
+  }
+};

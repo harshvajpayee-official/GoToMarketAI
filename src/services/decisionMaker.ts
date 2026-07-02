@@ -14,9 +14,9 @@ export const enrichDecisionMakers = async (
   website: string,
   contacts: ContactIntelligence[]
 ): Promise<ContactIntelligence[]> => {
-  const serpApiKey = process.env.SERP_API_KEY;
-  if (!serpApiKey) {
-    console.warn("SERP_API_KEY not found. Skipping LinkedIn enrichment.");
+  const hunterApiKey = process.env.HUNTER_API_KEY;
+  if (!hunterApiKey) {
+    console.warn("HUNTER_API_KEY not found. Skipping Hunter.io enrichment.");
     return contacts;
   }
 
@@ -28,75 +28,116 @@ export const enrichDecisionMakers = async (
     domain = website.replace('https://', '').replace('http://', '').split('/')[0].replace('www.', '');
   }
 
-  for (const contact of enrichedContacts) {
-    // 1. Guess Email if missing
-    if (!contact.publicEmail && contact.contactName && !contact.contactName.toLowerCase().includes('mock')) {
-      contact.publicEmail = guessEmail(contact.contactName, domain);
-    }
-
-    // 2. Find LinkedIn if missing
-    if (!contact.linkedInUrl && contact.contactName) {
-      try {
-        const query = `${companyName} ${contact.contactName} ${contact.designation} site:linkedin.com/in/`;
-        const response = await axios.get('https://serpapi.com/search.json', {
-          params: { q: query, api_key: serpApiKey, num: 3 }
-        });
-
-        const organicResults = response.data.organic_results;
-        if (organicResults && organicResults.length > 0) {
-          const firstHit = organicResults[0];
-          if (firstHit.link && firstHit.link.includes('linkedin.com/in/')) {
-            contact.linkedInUrl = firstHit.link;
-            contact.sourceUrl = contact.sourceUrl || firstHit.link;
-            contact.confidenceScore = Math.min(100, contact.confidenceScore + 20);
-          }
-        }
-      } catch (err) {
-        console.error(`Failed to enrich contact ${contact.contactName}`, err);
-      }
-    }
-  }
-
-  // 3. Scrape ONLY Founders/CEOs via LinkedIn Dorking
   try {
-    const employeeQuery = `site:linkedin.com/in/ "${companyName}" ("Founder" OR "CEO" OR "Co-Founder")`;
-    const response = await axios.get('https://serpapi.com/search.json', {
-      params: { q: employeeQuery, api_key: serpApiKey, num: 3 }
+    // Call Hunter.io Domain Search API
+    const response = await axios.get('https://api.hunter.io/v2/domain-search', {
+      params: {
+        domain: domain,
+        api_key: hunterApiKey,
+        limit: 10
+      }
     });
 
-    const organicResults = response.data.organic_results;
-    if (organicResults) {
-      for (const hit of organicResults) {
-        if (hit.title && hit.link && hit.link.includes('linkedin.com/in/')) {
-          const titleParts = hit.title.split(' - ');
-          if (titleParts.length >= 2) {
-            const name = titleParts[0].trim();
-            const role = titleParts[1].trim();
-            
-            // Strictly check if the role is Founder/CEO level
-            const isLeader = role.toLowerCase().includes('founder') || role.toLowerCase().includes('ceo');
-            
-            if (isLeader) {
-              const exists = enrichedContacts.some(c => c.contactName && c.contactName.includes(name));
-              if (!exists && !name.toLowerCase().includes('linkedin')) {
-                enrichedContacts.push({
-                  contactName: name,
-                  designation: role,
-                  contactType: role.toLowerCase().includes('co-founder') ? 'Co-Founder' : 'Founder',
-                  linkedInUrl: hit.link,
-                  publicEmail: guessEmail(name, domain),
-                  publicPhoneNumber: null,
-                  sourceUrl: hit.link,
-                  confidenceScore: 80
-                });
-              }
+    const emails = response.data?.data?.emails;
+    if (emails && Array.isArray(emails)) {
+      for (const person of emails) {
+        if (!person.position || !person.first_name) continue;
+        
+        const role = person.position.toLowerCase();
+        // Strictly filter for Executive / C-Suite roles
+        const isLeader = role.includes('founder') || 
+                         role.includes('ceo') || 
+                         role.includes('owner') || 
+                         role.includes('president');
+
+        if (isLeader) {
+          const fullName = `${person.first_name} ${person.last_name || ''}`.trim();
+          
+          // Check if this contact is already in our list (from crawler/AI)
+          const exists = enrichedContacts.some(c => c.contactName && c.contactName.includes(person.first_name));
+          
+          if (!exists) {
+            enrichedContacts.push({
+              contactName: fullName,
+              designation: person.position,
+              contactType: role.includes('co-founder') ? 'Co-Founder' : 'Founder',
+              linkedInUrl: person.linkedin || null,
+              publicEmail: person.value, // Verified email from Hunter!
+              publicPhoneNumber: person.phone_number || null,
+              sourceUrl: 'Hunter.io',
+              confidenceScore: person.confidence || 90 // Use Hunter's confidence score
+            });
+          } else {
+            // If exists, enrich the existing contact with Hunter's verified email
+            const existingContact = enrichedContacts.find(c => c.contactName && c.contactName.includes(person.first_name));
+            if (existingContact) {
+              if (!existingContact.publicEmail) existingContact.publicEmail = person.value;
+              if (!existingContact.linkedInUrl && person.linkedin) existingContact.linkedInUrl = person.linkedin;
+              existingContact.confidenceScore = Math.max(existingContact.confidenceScore, person.confidence || 90);
             }
           }
         }
       }
     }
-  } catch (err) {
-    console.error(`Failed to scrape leaders for ${companyName}`, err);
+  } catch (err: any) {
+    console.error(`Failed to scrape leaders for ${companyName} via Hunter.io:`, err.message);
+  }
+
+  // 1. Fallback: If no verified emails/founders were found by Hunter, do a broad SerpApi search
+  // (We check if any contact has a non-guessed email from Hunter)
+  const hasVerifiedEmails = enrichedContacts.some(c => c.publicEmail && !c.publicEmail.includes('(Probable)'));
+
+  const serpApiKey = process.env.SERP_API_KEY;
+  if (!hasVerifiedEmails && serpApiKey) {
+    try {
+      const employeeQuery = `site:linkedin.com/in/ "${companyName}" ("Founder" OR "CEO" OR "Co-Founder")`;
+      const response = await axios.get('https://serpapi.com/search.json', {
+        params: { q: employeeQuery, api_key: serpApiKey, num: 3 }
+      });
+
+      const organicResults = response.data.organic_results;
+      if (organicResults) {
+        for (const hit of organicResults) {
+          if (hit.title && hit.link && hit.link.includes('linkedin.com/in/')) {
+            const titleParts = hit.title.split(' - ');
+            if (titleParts.length >= 2) {
+              const name = titleParts[0].trim();
+              const role = titleParts[1].trim();
+              
+              const isLeader = role.toLowerCase().includes('founder') || role.toLowerCase().includes('ceo');
+              const companyBaseName = companyName.toLowerCase().replace(/,?\s*(inc\.|llc|ltd|corp|corporation)\s*$/i, '').trim();
+              const firstWord = companyBaseName.split(' ')[0];
+              const matchesCompany = role.toLowerCase().includes(firstWord);
+              
+              if (isLeader && matchesCompany) {
+                const exists = enrichedContacts.some(c => c.contactName && c.contactName.includes(name));
+                if (!exists && !name.toLowerCase().includes('linkedin')) {
+                  enrichedContacts.push({
+                    contactName: name,
+                    designation: role,
+                    contactType: role.toLowerCase().includes('co-founder') ? 'Co-Founder' : 'Founder',
+                    linkedInUrl: hit.link,
+                    publicEmail: guessEmail(name, domain), // Guess email since Hunter failed
+                    publicPhoneNumber: null,
+                    sourceUrl: hit.link,
+                    confidenceScore: 70
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error(`Failed to do broad fallback scrape for ${companyName}`);
+    }
+  }
+
+  // 2. Guess Email for any remaining AI-extracted contacts if Hunter missed them
+  for (const contact of enrichedContacts) {
+    if (!contact.publicEmail && contact.contactName && !contact.contactName.toLowerCase().includes('mock')) {
+      contact.publicEmail = guessEmail(contact.contactName, domain);
+    }
   }
 
   return enrichedContacts;

@@ -47,8 +47,19 @@ export async function POST(req: NextRequest) {
             const baseProgress = 25 + ((i / totalLeads) * 75);
             
             try {
+              sendEvent('log', { message: `Detecting Tech Stack for ${companyName}...` });
+              sendEvent('progress', { percent: baseProgress, message: `Detecting Tech Stack...` });
+              const techStack = await detectTechStack(website);
+              
+              // Filter out non-eCommerce platforms BEFORE running the expensive web crawler
+              const isEcom = techStack.includes('Shopify') || techStack.includes('WooCommerce');
+              if (!isEcom) {
+                sendEvent('log', { message: `Skipping ${companyName} - Not on Shopify/WooCommerce (Found: ${techStack.join(', ') || 'none'})` });
+                continue;
+              }
+
               sendEvent('log', { message: `Crawling ${companyName} (${website})...` });
-              sendEvent('progress', { percent: baseProgress, message: `Crawling ${companyName}...` });
+              sendEvent('progress', { percent: baseProgress + 1, message: `Crawling ${companyName}...` });
               const text = await crawlCompany(website);
               
               // Inject phone number from Google Maps if available
@@ -63,17 +74,6 @@ export async function POST(req: NextRequest) {
                 } catch (e) {
                   summaryText += `\nPhone (Google Maps): ${rawLeads[i].phone}`;
                 }
-              }
-              
-              sendEvent('log', { message: `Detecting Tech Stack for ${companyName}...` });
-              sendEvent('progress', { percent: baseProgress + 1, message: `Detecting Tech Stack...` });
-              const techStack = await detectTechStack(website);
-              
-              // Filter out non-eCommerce platforms
-              const isEcom = techStack.includes('Shopify') || techStack.includes('WooCommerce');
-              if (!isEcom) {
-                sendEvent('log', { message: `Skipping ${companyName} - Not on Shopify/WooCommerce (Found: ${techStack.join(', ') || 'none'})` });
-                continue;
               }
 
               sendEvent('log', { message: `AI analyzing ${companyName}...` });

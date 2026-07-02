@@ -51,6 +51,20 @@ export async function POST(req: NextRequest) {
               sendEvent('progress', { percent: baseProgress, message: `Crawling ${companyName}...` });
               const text = await crawlCompany(website);
               
+              // Inject phone number from Google Maps if available
+              let summaryText = text;
+              if (rawLeads[i].phone) {
+                try {
+                  const summary = JSON.parse(text);
+                  if (!summary.contactInfo.includes(rawLeads[i].phone)) {
+                    summary.contactInfo.push(rawLeads[i].phone);
+                    summaryText = JSON.stringify(summary, null, 2).slice(0, 15000);
+                  }
+                } catch (e) {
+                  summaryText += `\nPhone (Google Maps): ${rawLeads[i].phone}`;
+                }
+              }
+              
               sendEvent('log', { message: `Detecting Tech Stack for ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 1, message: `Detecting Tech Stack...` });
               const techStack = await detectTechStack(website);
@@ -64,7 +78,7 @@ export async function POST(req: NextRequest) {
 
               sendEvent('log', { message: `AI analyzing ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 2, message: `AI Analysis running...` });
-              const aiData = await analyzeCompany(companyName, website, text, techStack);
+              const aiData = await analyzeCompany(companyName, website, summaryText, techStack);
               
               sendEvent('log', { message: `Finding Decision Makers for ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 3, message: `Enriching Contacts...` });

@@ -3,6 +3,7 @@ import axios from 'axios';
 export interface CompanyDomain {
   companyName: string;
   url: string;
+  phone?: string;
 }
 
 export const searchCompanyDomains = async (companyNames: string[]): Promise<CompanyDomain[]> => {
@@ -26,7 +27,6 @@ export const searchCompanyDomains = async (companyNames: string[]): Promise<Comp
 
       const organicResults = response.data.organic_results;
       if (organicResults && Array.isArray(organicResults) && organicResults.length > 0) {
-        // Take the very first organic result as the official domain
         const firstHit = organicResults[0];
         if (firstHit.link) {
           return {
@@ -71,19 +71,14 @@ export const searchGoogleLocal = async (niche: string, country: string): Promise
 
     for (const hit of localResults) {
       if (hit.title && hit.links && hit.links.website) {
-        // Exclude generic aggregator sites that might sneak in
         if (!hit.links.website.includes('justdial.com') && !hit.links.website.includes('indiamart.com')) {
           results.push({
             companyName: hit.title,
-            url: hit.links.website
+            url: hit.links.website,
+            phone: hit.phone
           });
         }
       }
     }
     
-    return results;
-  } catch (error: any) {
-    console.error("Error fetching Google Local data:", error.message);
-    return [];
-  }
-};
+

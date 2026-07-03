@@ -1,11 +1,33 @@
 import axios from 'axios';
+import * as cheerio from 'cheerio';
 
-export const detectTechStack = async (url: string): Promise<string[]> => {
+export interface TechDetectionResult {
+  stack: string[];
+  finalUrl: string;
+}
+
+export const detectTechStack = async (url: string): Promise<TechDetectionResult> => {
   try {
     const response = await axios.get(url, { timeout: 10000 });
     const html = response.data;
     const headers = JSON.stringify(response.headers).toLowerCase();
     const fullSource = (html + headers).toLowerCase();
+
+    // Axios automatic redirects: response.request.res.responseUrl gives the final landed URL
+    let finalUrl = url;
+    if (response.request && response.request.res && response.request.res.responseUrl) {
+      finalUrl = response.request.res.responseUrl;
+    }
+
+    // Some Shopify stores do not redirect their .myshopify.com domains natively.
+    // Instead, they use a canonical link in the HTML header to point to the real domain.
+    if (finalUrl.includes('.myshopify.com')) {
+      const $ = cheerio.load(html);
+      const canonical = $('link[rel="canonical"]').attr('href');
+      if (canonical && !canonical.includes('.myshopify.com')) {
+        finalUrl = canonical;
+      }
+    }
 
     const detected: Set<string> = new Set();
 
@@ -36,9 +58,12 @@ export const detectTechStack = async (url: string): Promise<string[]> => {
       }
     });
 
-    return Array.from(detected);
+    return {
+      stack: Array.from(detected),
+      finalUrl: finalUrl
+    };
   } catch (err) {
     console.error(`Tech detection failed for ${url}:`, err);
-    return [];
+    return { stack: [], finalUrl: url };
   }
 };

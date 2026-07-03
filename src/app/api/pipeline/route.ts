@@ -1,9 +1,9 @@
 import { NextRequest } from 'next/server';
 import { generateCompanyNames } from '@/services/queryGenerator';
-import { searchCompanyDomains, searchGoogleLocal } from '@/services/serpApiService';
+import { searchCompanyDomains, discoverCompanies } from '@/services/serpApiService';
 import { crawlCompany } from '@/services/crawler';
 import { detectTechStack } from '@/services/techDetector';
-import { analyzeCompany } from '@/services/gemini.service';
+import { analyzeCompany } from '@/services/openai.service';
 import { enrichDecisionMakers } from '@/services/decisionMaker';
 
 export const dynamic = 'force-dynamic';
@@ -29,16 +29,16 @@ export async function POST(req: NextRequest) {
         };
 
         try {
-          // PHASE 1: Discovery (Google Maps Local Mode)
-          sendEvent('log', { message: `Searching Google Maps for ${niche} businesses in ${country}...` });
-          sendEvent('progress', { percent: 10, message: 'Discovering Local Businesses...' });
+          // PHASE 1: Discovery (Hybrid Mode: Maps + Organic)
+          sendEvent('log', { message: `Discovering physical and digital ${niche} businesses in ${country}...` });
+          sendEvent('progress', { percent: 10, message: 'Running Hybrid Discovery Engine...' });
           
-          let rawLeads = await searchGoogleLocal(niche, country);
+          let rawLeads = await discoverCompanies(niche, country);
           
-          // Limit to 5 for testing
-          rawLeads = rawLeads.slice(0, 5);
+          // Cap at exactly 20 leads as requested
+          rawLeads = rawLeads.slice(0, 20);
           
-          sendEvent('log', { message: `Discovered ${rawLeads.length} local businesses with websites!` });
+          sendEvent('log', { message: `Discovered ${rawLeads.length} unique businesses with websites!` });
           sendEvent('progress', { percent: 25, message: 'Websites Found...' });
           
           sendEvent('raw_leads_found', { count: rawLeads.length });
@@ -53,8 +53,11 @@ export async function POST(req: NextRequest) {
             try {
               sendEvent('log', { message: `Detecting Tech Stack for ${companyName}...` });
               sendEvent('progress', { percent: baseProgress, message: `Detecting Tech Stack...` });
-              const techStack = await detectTechStack(website);
+              const { stack: techStack, finalUrl } = await detectTechStack(website);
               
+              // If the site redirected (e.g., from brand.myshopify.com to brand.com), update our website variable
+              const resolvedWebsite = finalUrl || website;
+
               // Filter out non-eCommerce platforms BEFORE running the expensive web crawler
               const isEcom = techStack.includes('Shopify') || techStack.includes('WooCommerce');
               if (!isEcom) {
@@ -62,9 +65,9 @@ export async function POST(req: NextRequest) {
                 continue;
               }
 
-              sendEvent('log', { message: `Crawling ${companyName} (${website})...` });
+              sendEvent('log', { message: `Crawling ${companyName} (${resolvedWebsite})...` });
               sendEvent('progress', { percent: baseProgress + 1, message: `Crawling ${companyName}...` });
-              const text = await crawlCompany(website);
+              const text = await crawlCompany(resolvedWebsite);
               
               // Inject phone number from Google Maps if available
               let summaryText = text;
@@ -82,15 +85,15 @@ export async function POST(req: NextRequest) {
 
               sendEvent('log', { message: `AI analyzing ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 2, message: `AI Analysis running...` });
-              const aiData = await analyzeCompany(companyName, website, summaryText, techStack);
+              const aiData = await analyzeCompany(companyName, resolvedWebsite, summaryText, techStack);
               
               sendEvent('log', { message: `Finding Decision Makers for ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 3, message: `Enriching Contacts...` });
-              const finalContacts = await enrichDecisionMakers(companyName, website, aiData.contacts);
+              const finalContacts = await enrichDecisionMakers(companyName, resolvedWebsite, aiData.contacts);
               
               const finalLead = {
                 companyName,
-                website,
+                website: resolvedWebsite,
                 ...aiData,
                 contacts: finalContacts
               };

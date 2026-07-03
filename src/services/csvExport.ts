@@ -32,6 +32,7 @@ export const generateCsvs = async (leads: CompanyIntelligence[], outputDir: stri
       { id: 'headquartersLocation', title: 'Headquarters Location' },
       { id: 'contactEmail', title: 'Contact Email' },
       { id: 'contactPhone', title: 'Contact Phone' },
+      { id: 'hasMetaAds', title: 'Has Meta Ads' },
       { id: 'revenuePotential', title: 'Revenue Potential Score' },
       { id: 'marketingMaturity', title: 'Marketing Maturity Score' },
       { id: 'aiOpportunity', title: 'AI Opportunity Score' },

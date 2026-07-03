@@ -84,7 +84,6 @@ export const enrichDecisionMakers = async (
   }
 
   // 1. Fallback: If no verified emails/founders were found by Hunter, do a broad SerpApi search
-  // (We check if any contact has a non-guessed email from Hunter)
   const hasVerifiedEmails = enrichedContacts.some(c => c.publicEmail && !c.publicEmail.includes('(Probable)'));
 
   const serpApiKey = process.env.SERP_API_KEY;
@@ -112,15 +111,19 @@ export const enrichDecisionMakers = async (
               if (isLeader && matchesCompany) {
                 const exists = enrichedContacts.some(c => c.contactName && c.contactName.includes(name));
                 if (!exists && !name.toLowerCase().includes('linkedin')) {
+                  // Generate guessed email but explicitly tag it as Dorking
+                  let guessed = guessEmail(name, domain);
+                  guessed = guessed.replace('(Probable)', '(Guessed via Dorking)');
+
                   enrichedContacts.push({
                     contactName: name,
                     designation: role,
                     contactType: role.toLowerCase().includes('co-founder') ? 'Co-Founder' : 'Founder',
                     linkedInUrl: hit.link,
-                    publicEmail: guessEmail(name, domain), // Guess email since Hunter failed
+                    publicEmail: guessed, 
                     publicPhoneNumber: null,
-                    sourceUrl: hit.link,
-                    confidenceScore: 70
+                    sourceUrl: 'SerpApi Dorking',
+                    confidenceScore: 50
                   });
                 }
               }

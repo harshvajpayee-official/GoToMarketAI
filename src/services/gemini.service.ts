@@ -63,6 +63,7 @@ RULES:
 - EXTRACT CONTACT INFO: Look deeply for any publicEmail, publicPhoneNumber, or linkedInUrl for each decision maker and the general company.
 - Do NOT fabricate Revenue or Employee counts. Estimate based on context.
 - Output MUST be valid JSON without any markdown code blocks (e.g. no \`\`\`json).
+- STRICT NEGATIVE SCORING: If the company is a Digital Agency, Marketing Agency, Blog, Community, Directory, or B2B SaaS, YOU MUST SET \`totalScore\` and \`strategicFit\` to 0. This pipeline is ONLY for pure-play eCommerce D2C/B2C product brands.
 
 Scraped Structured Summary:
 ${summaryJson}

@@ -83,18 +83,18 @@ export const enrichDecisionMakers = async (
     console.error(`Failed to scrape leaders for ${companyName} via Hunter.io:`, err.message);
   }
 
-  // 1. Fallback: If no verified emails/founders were found by Hunter, do a broad SerpApi search
+  // 1. Fallback: If no verified emails/founders were found by Hunter, do a broad Serper.dev search
   const hasVerifiedEmails = enrichedContacts.some(c => c.publicEmail && !c.publicEmail.includes('(Probable)'));
 
-  const serpApiKey = process.env.SERP_API_KEY;
-  if (!hasVerifiedEmails && serpApiKey) {
+  const serperApiKey = process.env.SERPER_API_KEY;
+  if (!hasVerifiedEmails && serperApiKey) {
     try {
       const employeeQuery = `site:linkedin.com/in/ "${companyName}" ("Founder" OR "CEO" OR "Co-Founder")`;
-      const response = await axios.get('https://serpapi.com/search.json', {
-        params: { q: employeeQuery, api_key: serpApiKey, num: 3 }
-      });
+      const response = await axios.post('https://google.serper.dev/search', {
+        q: employeeQuery, num: 3
+      }, { headers: { 'X-API-KEY': serperApiKey, 'Content-Type': 'application/json' } });
 
-      const organicResults = response.data.organic_results;
+      const organicResults = response.data.organic;
       if (organicResults) {
         for (const hit of organicResults) {
           if (hit.title && hit.link && hit.link.includes('linkedin.com/in/')) {
@@ -122,7 +122,7 @@ export const enrichDecisionMakers = async (
                     linkedInUrl: hit.link,
                     publicEmail: guessed, 
                     publicPhoneNumber: null,
-                    sourceUrl: 'SerpApi Dorking',
+                    sourceUrl: 'Serper.dev Dorking',
                     confidenceScore: 50
                   });
                 }

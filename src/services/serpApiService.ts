@@ -50,23 +50,27 @@ export const searchCompanyDomains = async (companyNames: string[]): Promise<Comp
 };
 
 export const discoverCompanies = async (niche: string, country: string): Promise<CompanyDomain[]> => {
-  const serpApiKey = process.env.SERP_API_KEY;
-  if (!serpApiKey) {
-    throw new Error("No SERP_API_KEY found.");
+  const serperApiKey = process.env.SERPER_API_KEY;
+  if (!serperApiKey) {
+    throw new Error("No SERPER_API_KEY found.");
   }
 
   const localQuery = `Shopify OR WooCommerce ${niche} company headquarters in ${country}`;
-  const organicQuery = `${niche} site:myshopify.com ${country}`;
+  // Serper.dev free tier blocks the word "shopify" in organic searches, so we cast a wider net
+  // and rely on our TechDetector to filter out non-Shopify/WooCommerce sites later.
+  const organicQuery = `${niche} D2C brands online store ${country}`;
 
   try {
     const [localResponse, organicResponse] = await Promise.all([
-      axios.get('https://serpapi.com/search.json', {
-        params: { engine: 'google_local', q: localQuery, location: country, num: 20, api_key: serpApiKey }
-      }).catch(e => { console.error("Local search failed", e.message); return { data: { local_results: [] } }; }),
+      axios.post('https://google.serper.dev/places', {
+        q: localQuery, gl: 'us', num: 20
+      }, { headers: { 'X-API-KEY': serperApiKey, 'Content-Type': 'application/json' } })
+      .catch(e => { console.error("Local search failed", e.message); return { data: { places: [] } }; }),
       
-      axios.get('https://serpapi.com/search.json', {
-        params: { engine: 'google', q: organicQuery, location: country, num: 20, api_key: serpApiKey }
-      }).catch(e => { console.error("Organic search failed", e.message); return { data: { organic_results: [] } }; })
+      axios.post('https://google.serper.dev/search', {
+        q: organicQuery, gl: 'us', num: 20
+      }, { headers: { 'X-API-KEY': serperApiKey, 'Content-Type': 'application/json' } })
+      .catch(e => { console.error("Organic search failed", e.message); return { data: { organic: [] } }; })
     ]);
 
     const results: CompanyDomain[] = [];
@@ -81,17 +85,17 @@ export const discoverCompanies = async (niche: string, country: string): Promise
     };
 
     // 1. Process Local Results (Brick & Mortar)
-    const localResults = localResponse.data.local_results || [];
+    const localResults = localResponse.data.places || [];
     for (const hit of localResults) {
-      if (hit.title && hit.links && hit.links.website) {
-        if (!hit.links.website.includes('justdial.com') && !hit.links.website.includes('indiamart.com')) {
-          const domain = extractDomain(hit.links.website);
+      if (hit.title && hit.website) {
+        if (!hit.website.includes('justdial.com') && !hit.website.includes('indiamart.com')) {
+          const domain = extractDomain(hit.website);
           if (domain && !seenDomains.has(domain)) {
             seenDomains.add(domain);
             results.push({
               companyName: hit.title,
-              url: hit.links.website,
-              phone: hit.phone
+              url: hit.website,
+              phone: hit.phoneNumber || null
             });
           }
         }
@@ -99,7 +103,7 @@ export const discoverCompanies = async (niche: string, country: string): Promise
     }
 
     // 2. Process Organic Results (Pure-play Online D2C)
-    const organicResults = organicResponse.data.organic_results || [];
+    const organicResults = organicResponse.data.organic || [];
     const invalidAggregators = ['justdial.com', 'indiamart.com', 'amazon.', 'flipkart.', 'linkedin.com', 'facebook.com', 'instagram.com', 'medium.com'];
     
     for (const hit of organicResults) {

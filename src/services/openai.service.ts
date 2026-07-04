@@ -68,6 +68,7 @@ RULES:
 - Do NOT fabricate Revenue or Employee counts. Estimate based on context.
 - Output MUST be valid JSON without any markdown code blocks (e.g. no \`\`\`json).
 - STRICT NEGATIVE SCORING: If the company is a Digital Agency, Marketing Agency, Blog, Community, Directory, or B2B SaaS, YOU MUST SET \`totalScore\` and \`strategicFit\` to 0. This pipeline is ONLY for pure-play eCommerce D2C/B2C product brands.
+- AGE FILTER: If the website content implies or states that the company was founded, established, or launched AFTER the year 2024 (e.g. 2025 or 2026), YOU MUST SET \`totalScore\` and \`strategicFit\` to 0 to automatically discard it.
 
 Scraped Structured Summary:
 ${summaryJson}

@@ -1,10 +1,11 @@
 import { NextRequest } from 'next/server';
-import { generateCompanyNames } from '@/services/queryGenerator';
+import { generateSubNiches } from '@/services/queryGenerator';
 import { searchCompanyDomains, discoverCompanies } from '@/services/serpApiService';
 import { crawlCompany } from '@/services/crawler';
 import { detectTechStack } from '@/services/techDetector';
 import { analyzeCompany } from '@/services/openai.service';
 import { enrichDecisionMakers } from '@/services/decisionMaker';
+import { initializeSheets, getExistingWebsites, appendCompanyToSheet, appendContactsToSheet } from '@/services/googleSheets.service';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,14 +30,39 @@ export async function POST(req: NextRequest) {
         };
 
         try {
-          // PHASE 1: Discovery (Hybrid Mode: Maps + Organic)
-          sendEvent('log', { message: `Discovering physical and digital ${niche} businesses in ${country}...` });
+          // INITIALIZE GOOGLE SHEETS
+          sendEvent('log', { message: 'Initializing Google Sheets CRM...' });
+          await initializeSheets();
+          const existingWebsites = await getExistingWebsites();
+          sendEvent('log', { message: `Loaded ${existingWebsites.size} existing websites from CRM to prevent duplicates.` });
+
+          // PHASE 1: Discovery (Matrix Architecture)
+          sendEvent('log', { message: `Generating Matrix of sub-niches for ${niche}...` });
+          sendEvent('progress', { percent: 5, message: 'Expanding Niche...' });
+          
+          const subNiches = await generateSubNiches(niche, country);
+          sendEvent('log', { message: `Generated ${subNiches.length} unique sub-niches: ${subNiches.join(', ')}` });
+          
+          sendEvent('log', { message: `Discovering physical and digital businesses across all sub-niches in ${country}...` });
           sendEvent('progress', { percent: 10, message: 'Running Hybrid Discovery Engine...' });
           
-          let rawLeads = await discoverCompanies(niche, country);
+          let rawLeads = await discoverCompanies(subNiches, country);
           
-          // Cap at exactly 20 leads as requested
-          rawLeads = rawLeads.slice(0, 20);
+          // FILTER DUPLICATES AGAINST GOOGLE SHEETS
+          const originalCount = rawLeads.length;
+          rawLeads = rawLeads.filter(lead => {
+            if (!lead.url) return false;
+            const cleanUrl = lead.url.replace(/^(?:https?:\/\/)?(?:www\.)?/i, "").split('/')[0].toLowerCase();
+            return !existingWebsites.has(cleanUrl);
+          });
+          const duplicatesDropped = originalCount - rawLeads.length;
+          
+          if (duplicatesDropped > 0) {
+            sendEvent('log', { message: `♻️ Dropped ${duplicatesDropped} duplicates that already exist in your Google Sheet CRM.` });
+          }
+
+          // Scale to 500 leads
+          rawLeads = rawLeads.slice(0, 500);
           
           sendEvent('log', { message: `Discovered ${rawLeads.length} unique businesses with websites!` });
           sendEvent('progress', { percent: 25, message: 'Websites Found...' });
@@ -87,6 +113,11 @@ export async function POST(req: NextRequest) {
               sendEvent('progress', { percent: baseProgress + 2, message: `AI Analysis running...` });
               const aiData = await analyzeCompany(companyName, resolvedWebsite, summaryText, techStack);
               
+              if (aiData.totalScore === 0) {
+                sendEvent('log', { message: `❌ Dropping ${companyName} - Detected as Blog/Agency/Non-eCommerce (Score 0)` });
+                continue;
+              }
+              
               sendEvent('log', { message: `Finding Decision Makers for ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 3, message: `Enriching Contacts...` });
               const finalContacts = await enrichDecisionMakers(companyName, resolvedWebsite, aiData.contacts);
@@ -98,7 +129,11 @@ export async function POST(req: NextRequest) {
                 contacts: finalContacts
               };
 
-              sendEvent('log', { message: `Successfully enriched ${companyName}! Total Score: ${finalLead.totalScore}/100` });
+              // PUSH TO GOOGLE SHEETS
+              await appendCompanyToSheet(finalLead, niche, country);
+              await appendContactsToSheet(companyName, resolvedWebsite, finalContacts);
+
+              sendEvent('log', { message: `✅ Successfully enriched ${companyName} and saved to Google Sheets! Total Score: ${finalLead.totalScore}/100` });
               sendEvent('lead_complete', { lead: finalLead, index: i });
             } catch (leadError: any) {
               console.error(`Error enriching ${companyName}:`, leadError);

@@ -97,7 +97,7 @@ export const crawlCompany = async (homepageUrl: string): Promise<string> => {
 
   try {
     const page = await context.newPage();
-    await page.goto(homepageUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.goto(homepageUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     
     const homepageHtml = await page.content();
     const $ = cheerio.load(homepageHtml);

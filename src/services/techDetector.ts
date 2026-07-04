@@ -33,7 +33,7 @@ export const detectTechStack = async (url: string): Promise<TechDetectionResult>
 
     // Basic Regex/String matching for common technologies
     const techSignatures = [
-      { name: 'Shopify', sigs: ['cdn.shopify.com', 'shopify.com'] },
+      { name: 'Shopify', sigs: ['cdn.shopify.com/s/files/', 'window.shopify', 'shopify.checkout'] },
       { name: 'WooCommerce', sigs: ['woocommerce'] },
       { name: 'WordPress', sigs: ['wp-content', 'wp-includes'] },
       { name: 'Magento', sigs: ['mage/cookies', 'magento'] },

@@ -104,11 +104,7 @@ export const enrichDecisionMakers = async (
               const role = titleParts[1].trim();
               
               const isLeader = role.toLowerCase().includes('founder') || role.toLowerCase().includes('ceo');
-              const companyBaseName = companyName.toLowerCase().replace(/,?\s*(inc\.|llc|ltd|corp|corporation)\s*$/i, '').trim();
-              const firstWord = companyBaseName.split(' ')[0];
-              const matchesCompany = role.toLowerCase().includes(firstWord);
-              
-              if (isLeader && matchesCompany) {
+              if (isLeader) {
                 const exists = enrichedContacts.some(c => c.contactName && c.contactName.includes(name));
                 if (!exists && !name.toLowerCase().includes('linkedin')) {
                   // Generate guessed email but explicitly tag it as Dorking

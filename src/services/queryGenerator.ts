@@ -1,47 +1,64 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import axios from 'axios';
 
-export const generateCompanyNames = async (niche: string, country: string): Promise<string[]> => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  
-  if (!apiKey) {
-    throw new Error("No GEMINI_API_KEY found.");
+export const generateSubNiches = async (niche: string, country: string): Promise<string[]> => {
+  const apiKey = process.env.OPENAI_API_KEY;
+  const baseUrl = process.env.OPENAI_BASE_URL;
+  const apiVersion = process.env.OPEN_AI_VERSION;
+  const deployment = process.env.OPEN_AI_DEPLOYMENT;
+
+  if (!apiKey || !baseUrl || !apiVersion || !deployment) {
+    console.warn("Azure OpenAI credentials missing. Falling back to default sub-niches.");
+    return [niche, `${niche} luxury`, `${niche} affordable`, `${niche} sustainable`, `${niche} premium`];
   }
 
-  const genAI = new GoogleGenerativeAI(apiKey);
-
-  const prompt = `You are a B2B lead generation expert. Provide a list of EXACTLY 10 specific, real, Direct-to-Consumer (D2C) brand names in the following niche and country.
+  const prompt = `You are a B2B lead generation expert. The user wants to find eCommerce stores in the following broad niche and country.
 Niche: ${niche}
 Country: ${country}
 
-Only return a comma-separated list of the actual brand names. No introductory text, no numbering, no descriptions.
-Example: Minimalist, Plum Goodness, Dot & Key, Mamaearth`;
+To maximize search results on Google, generate exactly 10 highly specific "sub-niches" or target keyword variations that represent different segments of this industry.
+For example, if the niche is "Clothing", you might return: "mens streetwear", "womens activewear", "vintage apparel", "sustainable fashion", "kids winter wear", etc.
 
-  const runWithModel = async (modelName: string) => {
-    const model = genAI.getGenerativeModel({ model: modelName });
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    const text = response.text();
-    
-    return text.split(',')
-      .map(q => q.trim().replace(/^["']|["']$/g, '').replace(/^\d+\.\s*/, ''))
-      .filter(q => q.length > 0)
-      .slice(0, 10);
-  };
+Return a JSON object with a single key "subNiches" containing an array of exactly 10 strings. Do not include any other text.`;
 
   try {
-    return await runWithModel('gemini-2.5-flash');
-  } catch (primaryError: any) {
-    console.warn(`[gemini-2.5-flash failed] Retrying query generation with gemini-2.5-pro...`, primaryError.message);
-    try {
-      return await runWithModel('gemini-2.5-pro');
-    } catch (fallbackError: any) {
-      console.error('Error generating company names on both models:', fallbackError);
-      
-      // Since dummy data is forbidden, we provide a static list of 5 REAL companies 
-      // as an absolute last resort to prevent the demo from crashing completely.
-      // This ensures the CSV is populated with 100% real data even if the AI is totally blocked.
-      console.warn("API completely blocked. Using a fallback seed list of real companies to keep the demo running...");
-      return ['Minimalist', 'Plum Goodness', 'Dot & Key', 'Mamaearth', 'Sugar Cosmetics'];
+    const url = `${baseUrl.replace(/\/$/, '')}/openai/deployments/${deployment}/chat/completions?api-version=${apiVersion}`;
+    
+    const response = await axios.post(url, {
+      messages: [{ role: "user", content: prompt }],
+      max_tokens: 500,
+      temperature: 0.7,
+      response_format: { type: "json_object" }
+    }, {
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json'
+      }
+    });
+
+    const aiContent = response.data.choices[0].message.content;
+    const parsed = JSON.parse(aiContent);
+    
+    if (parsed.subNiches && Array.isArray(parsed.subNiches)) {
+      return parsed.subNiches;
     }
+    
+    throw new Error("Invalid format returned by OpenAI");
+  } catch (error: any) {
+    console.error('Error generating sub-niches:', error.message);
+    
+    // Provide a solid fallback list so the pipeline doesn't crash
+    console.warn("Using fallback sub-niches to keep the discovery engine running...");
+    return [
+      niche,
+      `premium ${niche}`,
+      `affordable ${niche}`,
+      `sustainable ${niche}`,
+      `luxury ${niche}`,
+      `handmade ${niche}`,
+      `custom ${niche}`,
+      `wholesale ${niche}`,
+      `independent ${niche} brands`,
+      `boutique ${niche}`
+    ];
   }
 };

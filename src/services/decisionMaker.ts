@@ -102,9 +102,21 @@ export const enrichDecisionMakers = async (
             if (titleParts.length >= 2) {
               const name = titleParts[0].trim();
               const role = titleParts[1].trim();
+              const roleLower = role.toLowerCase();
+              const snippetLower = (hit.snippet || '').toLowerCase();
+              const isLeader = roleLower.includes('founder') || roleLower.includes('ceo');
               
-              const isLeader = role.toLowerCase().includes('founder') || role.toLowerCase().includes('ceo');
-              if (isLeader) {
+              const domainBase = domain.split('.')[0].toLowerCase();
+              const companyBaseName = companyName.toLowerCase().replace(/,?\\s*(inc\\.|llc|ltd|corp|corporation)\\s*$/i, '').trim();
+              const firstWord = companyBaseName.split(' ')[0];
+              
+              // Prevent false positives: Ensure the profile actually belongs to the company
+              const mentionsCompany = 
+                roleLower.includes(domainBase) || 
+                snippetLower.includes(domainBase) || 
+                (firstWord.length > 3 && (roleLower.includes(firstWord) || snippetLower.includes(firstWord)));
+
+              if (isLeader && mentionsCompany) {
                 const exists = enrichedContacts.some(c => c.contactName && c.contactName.includes(name));
                 if (!exists && !name.toLowerCase().includes('linkedin')) {
                   // Generate guessed email but explicitly tag it as Dorking
@@ -139,5 +151,38 @@ export const enrichDecisionMakers = async (
     }
   }
 
-  return enrichedContacts;
+  // 3. Final Deduplication Pass (Merge duplicate profiles of the same founder)
+  const uniqueContacts: ContactIntelligence[] = [];
+  
+  for (const contact of enrichedContacts) {
+    if (!contact.contactName) continue;
+    
+    const cleanName = contact.contactName.toLowerCase().replace(/[^a-z\\s]/g, '').trim();
+    const firstName = cleanName.split(' ')[0];
+    const lastName = cleanName.split(' ').pop();
+    
+    const isDuplicate = uniqueContacts.some(u => {
+      const uClean = (u.contactName || '').toLowerCase().replace(/[^a-z\\s]/g, '').trim();
+      const uFirst = uClean.split(' ')[0];
+      const uLast = uClean.split(' ').pop();
+      return (firstName === uFirst && lastName === uLast);
+    });
+
+    if (!isDuplicate) {
+      uniqueContacts.push(contact);
+    } else {
+      // Merge missing high-value data into the existing profile
+      const existing = uniqueContacts.find(u => {
+        const uFirst = (u.contactName || '').toLowerCase().replace(/[^a-z\\s]/g, '').trim().split(' ')[0];
+        return uFirst === firstName;
+      });
+      if (existing) {
+        if (!existing.linkedInUrl && contact.linkedInUrl) existing.linkedInUrl = contact.linkedInUrl;
+        if (!existing.publicEmail && contact.publicEmail) existing.publicEmail = contact.publicEmail;
+        if (!existing.publicPhoneNumber && contact.publicPhoneNumber) existing.publicPhoneNumber = contact.publicPhoneNumber;
+      }
+    }
+  }
+
+  return uniqueContacts;
 };

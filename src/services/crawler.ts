@@ -20,7 +20,13 @@ const PAGE_KEYWORDS = ['about', 'team', 'contact', 'career', 'leadership'];
 export const crawlCompany = async (homepageUrl: string): Promise<string> => {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36'
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    extraHTTPHeaders: {
+      'Accept-Language': 'en-US,en;q=0.9',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Referer': 'https://www.google.com/',
+    },
+    viewport: { width: 1280, height: 720 }, // Realistic viewport
   });
   
   const summary: CrawlerSummary = {

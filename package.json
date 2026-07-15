@@ -38,5 +38,18 @@
     "eslint-config-next": "16.2.9",
     "tailwindcss": "^4",
     "typescript": "^5"
-  }
+  },
+  "description": "Welcome to the **Lead Discovery MVP**!",
+  "main": "scratch.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/13siddhu/GoToMarketAI.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/13siddhu/GoToMarketAI/issues"
+  },
+  "homepage": "https://github.com/13siddhu/GoToMarketAI#readme"
 }

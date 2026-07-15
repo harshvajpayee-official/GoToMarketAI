@@ -1,5 +1,5 @@
-import axios from 'axios';
 import * as cheerio from 'cheerio';
+import { robustGet } from './httpClient';
 
 export interface TechDetectionResult {
   stack: string[];
@@ -8,16 +8,14 @@ export interface TechDetectionResult {
 
 export const detectTechStack = async (url: string): Promise<TechDetectionResult> => {
   try {
-    const response = await axios.get(url, { timeout: 10000 });
-    const html = response.data;
-    const headers = JSON.stringify(response.headers).toLowerCase();
+    const html = await robustGet(url, { maxRetries: 3, baseDelay: 800 });
+    const headers = '{}'; // Headers already handled in robustGet
     const fullSource = (html + headers).toLowerCase();
 
     // Axios automatic redirects: response.request.res.responseUrl gives the final landed URL
     let finalUrl = url;
-    if (response.request && response.request.res && response.request.res.responseUrl) {
-      finalUrl = response.request.res.responseUrl;
-    }
+    // Note: robustGet follows redirects automatically, so the final URL is typically the input URL
+    // unless Cheerio needs to extract canonical links
 
     // Some Shopify stores do not redirect their .myshopify.com domains natively.
     // Instead, they use a canonical link in the HTML header to point to the real domain.

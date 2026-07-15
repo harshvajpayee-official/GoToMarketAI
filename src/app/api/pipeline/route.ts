@@ -6,8 +6,30 @@ import { detectTechStack } from '@/services/techDetector';
 import { analyzeCompany } from '@/services/openai.service';
 import { enrichDecisionMakers } from '@/services/decisionMaker';
 import { initializeSheets, getExistingWebsites, appendCompanyToSheet, appendContactsToSheet } from '@/services/googleSheets.service';
+import { createPipelineLogger } from '@/services/logger';
 
 export const dynamic = 'force-dynamic';
+
+const runConcurrent = async <T, R>(items: T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> => {
+  const results: R[] = new Array(items.length);
+  const executing = new Set<Promise<void>>();
+
+  for (const [index, item] of items.entries()) {
+    const p = Promise.resolve().then(async () => {
+      results[index] = await fn(item, index);
+    });
+
+    const promise = p.finally(() => executing.delete(promise));
+    executing.add(promise);
+
+    if (executing.size >= concurrency) {
+      await Promise.race(executing);
+    }
+  }
+
+  await Promise.all(executing);
+  return results;
+};
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,16 +43,21 @@ export async function POST(req: NextRequest) {
     
     const stream = new ReadableStream({
       async start(controller) {
+        const runId = `pipeline-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const logger = await createPipelineLogger(runId);
+
         const sendEvent = (event: string, data: any) => {
           try {
             controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
           } catch (e) {
             // Client likely disconnected, ignore enqueue errors
           }
+
+          void logger.append('info', `event:${event}`, data).catch(() => null);
         };
 
         try {
-          // INITIALIZE GOOGLE SHEETS
+          sendEvent('log', { message: `Saving pipeline logs to ${logger.filePath}` });
           sendEvent('log', { message: 'Initializing Google Sheets CRM...' });
           await initializeSheets();
           const existingWebsites = await getExistingWebsites();
@@ -71,57 +98,55 @@ export async function POST(req: NextRequest) {
 
           // PHASE 2: Enrichment
           const totalLeads = rawLeads.length;
-          
-          for (let i = 0; i < totalLeads; i++) {
-            const { companyName, url: website } = rawLeads[i];
+          const pipelineConcurrency = Math.max(1, Number(process.env.PIPELINE_CONCURRENCY || 2));
+
+          await runConcurrent(rawLeads, pipelineConcurrency, async (lead, i) => {
+            const { companyName, url: website, phone } = lead;
             const baseProgress = 25 + ((i / totalLeads) * 75);
-            
+
             try {
               sendEvent('log', { message: `Detecting Tech Stack for ${companyName}...` });
               sendEvent('progress', { percent: baseProgress, message: `Detecting Tech Stack...` });
               const { stack: techStack, finalUrl } = await detectTechStack(website);
-              
-              // If the site redirected (e.g., from brand.myshopify.com to brand.com), update our website variable
-              const resolvedWebsite = finalUrl || website;
 
-              // Filter out non-eCommerce platforms BEFORE running the expensive web crawler
+              const resolvedWebsite = finalUrl || website;
               const isEcom = techStack.includes('Shopify') || techStack.includes('WooCommerce');
+
               if (!isEcom) {
                 sendEvent('log', { message: `Skipping ${companyName} - Not on Shopify/WooCommerce (Found: ${techStack.join(', ') || 'none'})` });
-                continue;
+                return;
               }
 
               sendEvent('log', { message: `Crawling ${companyName} (${resolvedWebsite})...` });
               sendEvent('progress', { percent: baseProgress + 1, message: `Crawling ${companyName}...` });
               const text = await crawlCompany(resolvedWebsite);
-              
-              // Inject phone number from Google Maps if available
+
               let summaryText = text;
-              if (rawLeads[i].phone) {
+              if (phone) {
                 try {
                   const summary = JSON.parse(text);
-                  if (!summary.contactInfo.includes(rawLeads[i].phone)) {
-                    summary.contactInfo.push(rawLeads[i].phone);
+                  if (!summary.contactInfo.includes(phone)) {
+                    summary.contactInfo.push(phone);
                     summaryText = JSON.stringify(summary, null, 2).slice(0, 15000);
                   }
                 } catch (e) {
-                  summaryText += `\nPhone (Google Maps): ${rawLeads[i].phone}`;
+                  summaryText += `\nPhone (Google Maps): ${phone}`;
                 }
               }
 
               sendEvent('log', { message: `AI analyzing ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 2, message: `AI Analysis running...` });
               const aiData = await analyzeCompany(companyName, resolvedWebsite, summaryText, techStack);
-              
+
               if (aiData.totalScore === 0) {
                 sendEvent('log', { message: `❌ Dropping ${companyName} - Detected as Blog/Agency/Non-eCommerce (Score 0)` });
-                continue;
+                return;
               }
-              
+
               sendEvent('log', { message: `Finding Decision Makers for ${companyName}...` });
               sendEvent('progress', { percent: baseProgress + 3, message: `Enriching Contacts...` });
               const finalContacts = await enrichDecisionMakers(companyName, resolvedWebsite, aiData.contacts);
-              
+
               const finalLead = {
                 companyName,
                 website: resolvedWebsite,
@@ -129,7 +154,6 @@ export async function POST(req: NextRequest) {
                 contacts: finalContacts
               };
 
-              // PUSH TO GOOGLE SHEETS
               await appendCompanyToSheet(finalLead, niche, country);
               await appendContactsToSheet(companyName, resolvedWebsite, finalContacts);
 
@@ -137,17 +161,22 @@ export async function POST(req: NextRequest) {
               sendEvent('lead_complete', { lead: finalLead, index: i });
             } catch (leadError: any) {
               console.error(`Error enriching ${companyName}:`, leadError);
+              void logger.append('error', 'Lead processing failed', {
+                companyName,
+                website: resolvedWebsite,
+                message: leadError?.message,
+                stack: leadError?.stack
+              }).catch(() => null);
               sendEvent('log', { message: `Failed to process ${companyName}. Skipping... (${leadError.message})` });
-              // Continue to the next lead instead of crashing the pipeline
-              continue;
             }
-          }
+          });
 
           sendEvent('progress', { percent: 100, message: 'Complete!' });
           sendEvent('log', { message: 'Pipeline finished successfully.' });
           sendEvent('done', { message: 'All leads processed' });
         } catch (error: any) {
           console.error("Pipeline error:", error);
+          void logger.append('error', 'Pipeline error', { message: error?.message, stack: error?.stack }).catch(() => null);
           sendEvent('error', { message: error.message || 'Internal server error' });
         } finally {
           try { controller.close(); } catch (e) {}
